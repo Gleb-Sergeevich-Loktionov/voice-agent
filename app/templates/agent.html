@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Настройка агента{% endblock %}
+{% block content %}
+<h1>Настройка агента</h1>
+<div class="card">
+  <form id="agent-form">
+    <label>Название (имя агента)<input name="name" value="{{ agent.name }}" required></label>
+    <label>Компания<input name="company" value="{{ agent.company }}" required></label>
+    <label>Шаблон приветствия<textarea name="greeting_template" rows="3">{{ agent.greeting_template }}</textarea></label>
+    <label>Системная инструкция<textarea name="system_instruction" rows="4">{{ agent.system_instruction }}</textarea></label>
+    <label>Цель звонка<textarea name="call_goal" rows="2">{{ agent.call_goal }}</textarea></label>
+    <label>Вопросы (JSON: [{"field": "...", "text": "..."}])
+      <textarea name="questions" rows="8">{{ agent.questions | tojson(indent=2) }}</textarea></label>
+    <label>Обязательные поля результата (через запятую)
+      <input name="required_fields" value="{{ agent.required_fields | join(', ') }}"></label>
+    <label>Голос (OpenAI Realtime)
+      <select name="voice">
+        {% for v in ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"] %}
+        <option value="{{ v }}" {% if agent.voice == v %}selected{% endif %}>{{ v }}</option>
+        {% endfor %}
+      </select></label>
+    <label>Макс. длительность звонка, сек<input name="max_duration_sec" type="number" value="{{ agent.max_duration_sec }}"></label>
+    <label><input type="checkbox" name="recording_notice_enabled" style="width:auto"
+      {% if agent.recording_notice_enabled %}checked{% endif %}> Уведомлять о записи разговора в приветствии</label>
+    <button type="submit">Сохранить</button>
+    <span id="saved" class="muted"></span>
+  </form>
+</div>
+<script>
+document.getElementById('agent-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    name: f.name.value, company: f.company.value,
+    greeting_template: f.greeting_template.value,
+    system_instruction: f.system_instruction.value, call_goal: f.call_goal.value,
+    questions: JSON.parse(f.questions.value),
+    required_fields: f.required_fields.value.split(',').map(s => s.trim()).filter(Boolean),
+    voice: f.voice.value, max_duration_sec: parseInt(f.max_duration_sec.value, 10),
+    recording_notice_enabled: f.recording_notice_enabled.checked,
+  };
+  const resp = await fetch('/api/v1/agents/agent_default', {
+    method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  document.getElementById('saved').textContent = resp.ok ? 'Сохранено ✓' : 'Ошибка: ' + (await resp.text());
+});
+</script>
+{% endblock %}

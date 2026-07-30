@@ -1,0 +1,10 @@
+[project]
+name = "voice-agent-mvp"
+version = "0.1.0"
+description = "Исходящий голосовой агент квалификации лидов (MVP)"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

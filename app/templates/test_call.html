@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Тестовый звонок{% endblock %}
+{% block content %}
+<h1>Тестовый звонок</h1>
+<div class="card">
+  <form id="call-form">
+    <label>Номер телефона (E.164)<input name="phone" value="+79261234567" required></label>
+    <label>Имя клиента<input name="name" value="Александр"></label>
+    <label>Источник<input name="source" value="avito"></label>
+    <label>Описание заявки (услуга)<input name="service" value="продвижение мебельного производства"></label>
+    <label>Известные поля (JSON)<textarea name="known_fields" rows="2">{"city": "Москва", "business_area": "производство мебели"}</textarea></label>
+    <button type="submit">📞 Позвонить</button>
+  </form>
+</div>
+<div class="card">
+  <p>Статус: <b id="status">—</b> <span id="result-link"></span></p>
+  {% if mock_mode %}
+  <div class="dialog" id="dialog"></div>
+  <form id="reply-form" style="display:none">
+    <input name="text" placeholder="Ваша реплика (вы — клиент). Enter — отправить, можно перебивать агента">
+    <button type="submit">Отправить</button>
+    <button type="button" id="hangup">Положить трубку</button>
+  </form>
+  {% else %}
+  <p class="muted">Реальный режим: звонок уйдёт на указанный номер через SIP. Статус обновляется ниже.</p>
+  {% endif %}
+</div>
+<script>
+const mockMode = {{ 'true' if mock_mode else 'false' }};
+let ws = null, requestId = null, agentLine = null;
+const dialog = document.getElementById('dialog');
+
+function addLine(cls, text) {
+  const div = document.createElement('div');
+  div.className = cls;
+  div.textContent = (cls === 'agent' ? 'Агент: ' : 'Клиент: ') + text;
+  dialog.appendChild(div); dialog.scrollTop = dialog.scrollHeight;
+  return div;
+}
+
+async function pollStatus() {
+  const resp = await fetch(`/api/v1/calls/by-request/${requestId}`);
+  if (!resp.ok) return false;
+  const call = await resp.json();
+  document.getElementById('status').textContent = call.status;
+  if (["completed", "no_answer", "failed"].includes(call.status)) {
+    document.getElementById('result-link').innerHTML = `<a href="/calls/${call.id}">Открыть карточку звонка →</a>`;
+    if (document.getElementById('reply-form')) document.getElementById('reply-form').style.display = 'none';
+    return true;
+  }
+  return false;
+}
+
+document.getElementById('call-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  if (dialog) dialog.innerHTML = '';
+  const body = {
+    agent_id: 'agent_default', phone: f.phone.value,
+    external_lead_id: 'ui-test', idempotency_key: 'ui-' + Date.now(),
+    context: { name: f.name.value, source: f.source.value, service: f.service.value,
+               known_fields: JSON.parse(f.known_fields.value || '{}') },
+    callback_url: '',
+  };
+  const resp = await fetch('/api/v1/calls', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  if (!resp.ok) { document.getElementById('status').textContent = 'Ошибка: ' + (await resp.text()); return; }
+  requestId = (await resp.json()).call_request_id;
+  document.getElementById('status').textContent = 'queued';
+  const poll = setInterval(async () => { if (await pollStatus()) clearInterval(poll); }, 700);
+  if (!mockMode) return;
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/mock-client/${requestId}`);
+  document.getElementById('reply-form').style.display = 'block';
+  ws.onmessage = (msg) => {
+    const ev = JSON.parse(msg.data);
+    if (ev.type === 'agent_speech_start') agentLine = addLine('agent', '');
+    else if (ev.type === 'agent_text' && agentLine) agentLine.textContent += ' ' + ev.text;
+    else if (ev.type === 'call_ended') addLine('agent', `[звонок завершён: ${ev.reason}]`);
+  };
+});
+
+if (document.getElementById('reply-form')) {
+  document.getElementById('reply-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = e.target.text;
+    if (ws && input.value.trim()) {
+      ws.send(JSON.stringify({ type: 'client_text', text: input.value.trim() }));
+      addLine('client', input.value.trim());
+      input.value = '';
+    }
+  });
+  document.getElementById('hangup').addEventListener('click', () => {
+    if (ws) ws.send(JSON.stringify({ type: 'hangup' }));
+  });
+}
+</script>
+{% endblock %}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Карточка звонка{% endblock %}
+{% block content %}
+<h1>Карточка звонка <span class="muted">{{ call.id }}</span></h1>
+
+<div class="card">
+  <p><b>Телефон:</b> {{ call.phone }} &nbsp; <b>Статус:</b>
+    <span class="status-{{ call.status }}">{{ call.status }}</span> &nbsp;
+    <b>Длительность:</b> {{ call.duration_sec if call.duration_sec is not none else '—' }} с &nbsp;
+    <b>Причина завершения:</b> {{ call.end_reason or '—' }}</p>
+  <p><b>Дата:</b> {{ call.created_at }} &nbsp;
+     <b>Webhook:</b> {% if call.webhook_delivered %}доставлен ({{ call.webhook_attempts }} поп.){% elif call.webhook_attempts %}НЕ доставлен ({{ call.webhook_attempts }} поп.){% else %}—{% endif %}</p>
+  {% if call.error %}<p style="color:#cf222e"><b>Техническая ошибка:</b> {{ call.error }}</p>{% endif %}
+  {% if call.recording_url %}<p><b>Запись:</b> <a href="{{ call.recording_url }}">слушать</a></p>
+  {% else %}<p class="muted">Запись разговора недоступна</p>{% endif %}
+</div>
+
+<div class="card">
+  <h3>Резюме</h3>
+  <p>{{ call.summary or '—' }}</p>
+</div>
+
+<div class="card">
+  <h3>Собранные данные</h3>
+  {% if call.result %}
+  <table>
+    {% for key, value in call.result.items() %}
+    <tr><th style="width:240px">{{ key }}</th><td>{{ value }}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">Данные не собраны</p>{% endif %}
+</div>
+
+<div class="card">
+  <h3>Транскрипция</h3>
+  <div class="dialog">
+    {% for entry in call.transcript %}
+    <div class="{{ entry.role }}">{{ 'Агент' if entry.role == 'agent' else 'Клиент' }}: {{ entry.text }}</div>
+    {% else %}<p class="muted">Транскрипция пуста</p>{% endfor %}
+  </div>
+</div>
+
+<div class="card">
+  <h3>Метрики латентности</h3>
+  <pre>{{ call.metrics | tojson(indent=2) }}</pre>
+</div>
+{% endblock %}

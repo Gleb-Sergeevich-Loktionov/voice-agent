@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}История звонков{% endblock %}
+{% block content %}
+<h1>История звонков</h1>
+<table>
+  <tr><th>Дата</th><th>Телефон</th><th>Статус</th><th>Длительность</th><th>Результат</th><th></th></tr>
+  {% for call in calls %}
+  <tr>
+    <td>{{ call.created_at }}</td>
+    <td>{{ call.phone }}</td>
+    <td class="status-{{ call.status }}">{{ call.status }}</td>
+    <td>{{ call.duration_sec if call.duration_sec is not none else '—' }} с</td>
+    <td>{{ call.outcome or call.end_reason or '—' }}</td>
+    <td><a href="/calls/{{ call.id }}">Карточка →</a></td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6" class="muted">Звонков пока нет — сделайте тестовый звонок</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

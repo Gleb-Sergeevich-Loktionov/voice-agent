@@ -1,0 +1,53 @@
+# docker compose up — поднимает всё одной командой (api + db).
+# Кабинет — server-rendered внутри api (решение D-02 в implementation-notes.md),
+# поэтому отдельный frontend-сервис не нужен.
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      APP_MODE: ${APP_MODE:-mock}
+      DATABASE_URL: postgresql://voice:voice@db:5432/voice
+      LOG_DIR: /srv/app/logs
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      JWT_SECRET: ${JWT_SECRET:-change-me-jwt}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me-webhook}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_REALTIME_MODEL: ${OPENAI_REALTIME_MODEL:-gpt-realtime}
+      VAD_THRESHOLD: ${VAD_THRESHOLD:-0.5}
+      VAD_SILENCE_MS: ${VAD_SILENCE_MS:-500}
+      VAD_PREFIX_PADDING_MS: ${VAD_PREFIX_PADDING_MS:-300}
+      SIP_PROVIDER: ${SIP_PROVIDER:-novofon}
+      SIP_URI: ${SIP_URI:-}
+      SIP_LOGIN: ${SIP_LOGIN:-}
+      SIP_PASSWORD: ${SIP_PASSWORD:-}
+      SIP_FROM_NUMBER: ${SIP_FROM_NUMBER:-}
+    volumes:
+      - ./logs:/srv/app/logs  # логи всех сервисов в ./logs/*.log
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: voice
+      POSTGRES_PASSWORD: voice
+      POSTGRES_DB: voice
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voice -d voice"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

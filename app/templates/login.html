@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Вход{% endblock %}
+{% block content %}
+<div class="card" style="max-width: 360px; margin: 60px auto;">
+  <h1>Вход</h1>
+  <form id="login-form">
+    <label>Логин<input name="login" required></label>
+    <label>Пароль<input name="password" type="password" required></label>
+    <button type="submit">Войти</button>
+    <p id="error" class="muted" style="color:#cf222e"></p>
+  </form>
+</div>
+<script>
+document.getElementById('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = new FormData(e.target);
+  const resp = await fetch('/api/v1/login', { method: 'POST', body: form });
+  if (resp.ok) { location.href = '/calls'; }
+  else { document.getElementById('error').textContent = 'Неверный логин или пароль'; }
+});
+</script>
+{% endblock %}
