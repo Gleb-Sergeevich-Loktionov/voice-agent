@@ -1,6 +1,5 @@
 # docker compose up — поднимает всё одной командой (api + db).
-# Кабинет — server-rendered внутри api (решение D-02 в implementation-notes.md),
-# поэтому отдельный frontend-сервис не нужен.
+# Кабинет — server-rendered внутри api, поэтому отдельный frontend-сервис не нужен.
 services:
   api:
     build: .

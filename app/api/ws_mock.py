@@ -11,7 +11,22 @@ import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from .auth import COOKIE_NAME, verify_token
+
 router = APIRouter()
+
+
+def _extract_ws_token(websocket: WebSocket) -> str:
+    token = websocket.cookies.get(COOKIE_NAME, "")
+    if token:
+        return token
+    token = websocket.query_params.get("token", "")
+    if token:
+        return token
+    auth = websocket.headers.get("authorization", "")
+    if auth.startswith("Bearer "):
+        return auth.removeprefix("Bearer ").strip()
+    return ""
 
 
 @router.websocket("/ws/mock-client/{call_request_id}")
@@ -19,6 +34,10 @@ async def mock_client_ws(websocket: WebSocket, call_request_id: str) -> None:
     app = websocket.app
     if app.state.settings.app_mode != "mock":
         await websocket.close(code=4403, reason="Доступно только в mock-режиме")
+        return
+    token = _extract_ws_token(websocket)
+    if not token or not verify_token(token, app.state.settings):
+        await websocket.close(code=4401, reason="Требуется вход")
         return
     await websocket.accept()
     orchestrator = app.state.orchestrator

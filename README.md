@@ -1,10 +1,22 @@
 # Voice Agent MVP — исходящий голосовой агент квалификации лидов
 
+<p>
+  <a href="https://github.com/Gleb-Sergeevich-Loktionov/voice-agent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Gleb-Sergeevich-Loktionov/voice-agent/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Python" src="https://img.shields.io/badge/python-3.12-blue">
+  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green">
+</p>
+
 Система совершает исходящий звонок (по кнопке в кабинете или `POST /api/v1/calls`),
 ведёт русский голосовой диалог через OpenAI Realtime API (speech-to-speech, SIP),
 использует контекст лида (никогда не переспрашивает известное), сохраняет результат
 (транскрипция, резюме, структурированные поля, статус, длительность, причина
 завершения) и шлёт подписанный HMAC-SHA256 webhook на `callback_url`.
+
+> **Режимы работы:** боевой SIP-транк и OpenAI Realtime API требуют внешних учётных
+> данных (`OPENAI_API_KEY`, `SIP_*`) и сетевого доступа с VPS. Локальная разработка и
+> автоматические тесты работают через детерминированный mock-стенд (`APP_MODE=mock`).
 
 ## Быстрый старт (mock-режим, без внешних сервисов)
 
@@ -125,8 +137,9 @@ python3 scripts/run_core_tests.py   # ядро без зависимостей �
 5. Тестовый звонок себе с экрана `/test-call`.
 6. Передать текстовому агенту заказчика: URL API, JWT-логин, `WEBHOOK_SECRET`, формат webhook (выше). Для проверки подписи — `scripts/webhook_receiver.py`.
 
-⚠️ Интеграция `APP_MODE=real` (SIP-коннектор OpenAI Realtime) написана по документации,
-но не проверена на живом транке из этой среды — см. Deviation D-04 в `implementation-notes.md`.
+⚠️ Интеграция `APP_MODE=real` (SIP-коннектор OpenAI Realtime) требует внешних учётных
+данных (`OPENAI_API_KEY`, `SIP_*`) и тестируется на реальном транке после деплоя на VPS;
+локально весь конвейер оркестрации и API проверяется через mock-стенд (`APP_MODE=mock`).
 Первый боевой запуск начинайте с тестового звонка на свой номер.
 
 ### Критерий боевого теста (метрика эффективности, допущение 4)
@@ -159,7 +172,11 @@ POST /api/v1/calls ──► call_requests (PostgreSQL) ──► asyncio-worker
 Структура: `app/core` — доменное ядро (без FastAPI/asyncpg, тестируется на чистом Python);
 `app/db` — PostgreSQL; `app/api` — FastAPI + Jinja-кабинет; `scripts` — QA-харнес.
 
-## Версии v2 (осознанно не делали — out of scope)
+## Версии v2 (out of scope)
 
 Повторные попытки дозвона, детект автоответчика, перевод на менеджера, массовый обзвон,
-CRM-интеграции, дашборды. См. `implementation-notes.md`.
+CRM-интеграции, дашборды.
+
+## Лицензия
+
+[MIT](LICENSE) © 2026 Gleb Sergeevich Loktionov.

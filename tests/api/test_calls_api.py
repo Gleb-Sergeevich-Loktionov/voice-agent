@@ -98,3 +98,43 @@ def test_ui_pages_render(client):
     for path in ("/agent", "/test-call", "/calls"):
         resp = client.get(path)
         assert resp.status_code == 200, path
+
+
+def test_mock_ws_requires_auth(client):
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/mock-client/nonexistent"):
+            pass
+
+
+def test_mock_ws_authenticated_streams_events(client):
+    _login(client)
+    resp = client.post("/api/v1/calls", json=_payload(idempotency_key="ws-auth-1"))
+    assert resp.status_code == 202
+    req_id = resp.json()["call_request_id"]
+
+    with client.websocket_connect(f"/ws/mock-client/{req_id}") as ws:
+        ev = ws.receive_json()
+        assert ev["type"] == "agent_speech_start"
+        ws.send_json({"type": "hangup"})
+
+
+def test_mock_telephony_auto_register_default_flag():
+    import asyncio
+    from app.core.telephony.mock import MockTelephony
+
+    async def scenario():
+        t_default = MockTelephony(auto_register_default=True)
+        out1 = await t_default.dial("c1", "+79990001122", 1.0)
+        assert out1.answered is True
+
+        t_strict = MockTelephony(auto_register_default=False)
+        out2 = await t_strict.dial("c2", "+79990001122", 1.0)
+        assert out2.answered is False
+
+        t_strict.register("+79990001122", answered=True)
+        out3 = await t_strict.dial("c3", "+79990001122", 1.0)
+        assert out3.answered is True
+
+    asyncio.run(scenario())

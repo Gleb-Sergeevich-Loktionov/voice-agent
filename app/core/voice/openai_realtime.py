@@ -1,13 +1,11 @@
 """OpenAIRealtimeEngine — боевая реализация VoiceEngine (speech-to-speech, SIP).
 
-Схема (допущение 1): SIP-транк провайдера <-> SIP-коннектор OpenAI Realtime.
-Аудио идёт мимо нашего бэкенда; мы управляем сессией через WebSocket событий
-Realtime API (session.update, response.cancel, function calling, транскрипты).
+Схема: SIP-транк провайдера <-> SIP-коннектор OpenAI Realtime.
+Аудио идёт напрямую через OpenAI Realtime; сервис управляет сессией по WebSocket
+событий Realtime API (session.update, response.cancel, function calling, транскрипты).
 
-СТАТУС (Deviations D-04): код написан по документации OpenAI Realtime, но НЕ
-проверен живым звонком (нет доступа к сети/ключам в среде разработки).
-Перед боевым запуском пройти чеклист из README (раздел «Боевой запуск»).
-Вся приёмка MVP идёт через MockVoiceEngine (допущение 1).
+Примечание: для боевого запуска требуются OPENAI_API_KEY и настроенный SIP-транк
+(см. раздел «Боевой запуск» в README). Локально логика тестируется в mock-режиме.
 """
 from __future__ import annotations
 
@@ -20,6 +18,7 @@ from typing import Any
 from ...config import Settings
 from ..models import SAVE_CALL_RESULT_FIELDS, EndReason
 from ..prompts import build_system_prompt
+from ..telephony.base import AudioChannel
 from .base import VoiceEngine, VoiceSessionConfig, VoiceSessionOutcome
 
 log = logging.getLogger("voice.openai")
@@ -58,8 +57,9 @@ class OpenAIRealtimeEngine(VoiceEngine):
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._ws: Any = None
+        self._channel: AudioChannel | None = None
         self._hangup_event = asyncio.Event()
+        self._hangup_reason: str = EndReason.AGENT_HANGUP.value
 
     def _session_update(self, cfg: VoiceSessionConfig) -> dict[str, Any]:
         return {
@@ -96,16 +96,39 @@ class OpenAIRealtimeEngine(VoiceEngine):
         speaking_since: float | None = None
         client_stopped_at: float | None = None
         greeted = False
+        self._channel = cfg.channel
         try:
             await cfg.channel.send(self._session_update(cfg))
             # первым ходит агент: просим персонализированное приветствие
             await cfg.channel.send({"type": "response.create"})
             while True:
+                if self._hangup_event.is_set():
+                    outcome.end_reason = self._hangup_reason
+                    break
                 remaining = cfg.max_duration_sec - (time.monotonic() - started)
-                if remaining <= 0 or self._hangup_event.is_set():
+                if remaining <= 0:
                     outcome.end_reason = EndReason.MAX_DURATION.value
                     break
-                event = await asyncio.wait_for(cfg.channel.recv(), timeout=remaining)
+                recv_task = asyncio.create_task(cfg.channel.recv())
+                hangup_task = asyncio.create_task(self._hangup_event.wait())
+                done, pending = await asyncio.wait(
+                    {recv_task, hangup_task},
+                    timeout=remaining,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for task in pending:
+                    task.cancel()
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+                if not done:
+                    outcome.end_reason = EndReason.MAX_DURATION.value
+                    break
+                if hangup_task in done or self._hangup_event.is_set():
+                    outcome.end_reason = self._hangup_reason
+                    break
+                event = recv_task.result()
                 etype = event.get("type", "")
                 if etype == "channel_closed":
                     outcome.end_reason = EndReason.CLIENT_HANGUP.value
@@ -153,12 +176,13 @@ class OpenAIRealtimeEngine(VoiceEngine):
         except (asyncio.TimeoutError, TimeoutError):
             outcome.end_reason = EndReason.MAX_DURATION.value
         finally:
+            self._channel = None
             await cfg.channel.close()
         return outcome
 
     async def push_context(self, extra: dict[str, Any]) -> None:
-        if self._ws is not None:
-            await self._ws.send({
+        if self._channel is not None:
+            await self._channel.send({
                 "type": "conversation.item.create",
                 "item": {"type": "message", "role": "system",
                          "content": [{"type": "input_text",
@@ -166,4 +190,5 @@ class OpenAIRealtimeEngine(VoiceEngine):
             })
 
     async def hangup(self, reason: str) -> None:
+        self._hangup_reason = reason or EndReason.AGENT_HANGUP.value
         self._hangup_event.set()

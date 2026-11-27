@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
+from datetime import datetime, timezone
 from typing import Any
 
 import asyncpg
@@ -14,6 +15,31 @@ import asyncpg
 from ..core.models import (AgentConfig, CallMetrics, CallRecord, CallRequest,
                            CallStatus, LeadContext, TranscriptEntry, default_agent)
 from ..core.repo import Repository
+
+
+def _to_dt(ts: float | datetime | None) -> datetime | None:
+    """Convert Unix timestamp float to timezone-aware UTC datetime for TIMESTAMPTZ."""
+    if ts is None or isinstance(ts, datetime):
+        return ts
+    return datetime.fromtimestamp(float(ts), tz=timezone.utc)
+
+
+def _to_ts(val: datetime | float | int | None) -> float | None:
+    """Convert PostgreSQL TIMESTAMPTZ datetime back to Unix timestamp float."""
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        if val.tzinfo is None:
+            val = val.replace(tzinfo=timezone.utc)
+        return val.timestamp()
+    return float(val)
+
+
+def _to_int_duration(dur: float | int | None) -> int | None:
+    """Convert duration seconds to INTEGER for PostgreSQL column compatibility."""
+    if dur is None:
+        return None
+    return int(round(dur))
 
 
 def _row_to_call(row: asyncpg.Record) -> CallRecord:
@@ -29,18 +55,20 @@ def _row_to_call(row: asyncpg.Record) -> CallRecord:
         callback_url=row["callback_url"],
     )
     call.status = CallStatus(row["status"])
-    call.created_at = row["created_at"]
-    call.answered_at = row["answered_at"]
-    call.ended_at = row["ended_at"]
-    call.duration_sec = row["duration_sec"]
+    created_ts = _to_ts(row["created_at"])
+    if created_ts is not None:
+        call.created_at = created_ts
+    call.answered_at = _to_ts(row["answered_at"])
+    call.ended_at = _to_ts(row["ended_at"])
+    call.duration_sec = int(row["duration_sec"]) if row["duration_sec"] is not None else None
     call.end_reason = row["end_reason"]
-    call.error = row["error"]
+    call.error = row["error"] or ""
     call.transcript = [TranscriptEntry(**e) for e in json.loads(row["transcript"] or "[]")]
     call.summary = row["summary"]
     call.result = json.loads(row["result"]) if row["result"] else None
     call.outcome = row["outcome"]
     call.metrics = metrics
-    call.recording_url = row["recording_url"]
+    call.recording_url = row["recording_url"] or ""
     call.webhook_delivered = row["webhook_delivered"]
     call.webhook_attempts = row["webhook_attempts"]
     return call
@@ -117,13 +145,14 @@ class PostgresRepository(Repository):
                  webhook_delivered=$20, webhook_attempts=$21""",
             call.id, call.call_request_id, call.agent_id, call.phone,
             call.external_lead_id, call.callback_url, call.status.value,
-            call.created_at, call.answered_at, call.ended_at, call.duration_sec,
+            _to_dt(call.created_at), _to_dt(call.answered_at), _to_dt(call.ended_at),
+            _to_int_duration(call.duration_sec),
             call.end_reason, call.error,
             json.dumps([asdict(e) for e in call.transcript], ensure_ascii=False),
             call.summary,
             json.dumps(call.result, ensure_ascii=False) if call.result is not None else None,
             call.outcome, json.dumps(call.metrics.to_dict(), ensure_ascii=False),
-            call.recording_url, call.webhook_delivered, call.webhook_attempts)
+            call.recording_url, bool(call.webhook_delivered), call.webhook_attempts)
 
     async def get_call(self, call_id: str) -> CallRecord | None:
         row = await self.pool.fetchrow("SELECT * FROM calls WHERE id = $1", call_id)

@@ -53,7 +53,7 @@ async def login(response: Response, login: str = Form(...), password: str = Form
         raise HTTPException(status_code=401, detail="Неверный логин или пароль")
     token = create_token(settings)
     response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="lax",
-                        max_age=settings.jwt_ttl_hours * 3600)
+                        max_age=int(settings.jwt_ttl_hours * 3600))
     return {"ok": True, "token": token}
 
 

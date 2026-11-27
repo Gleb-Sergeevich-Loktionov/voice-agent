@@ -17,6 +17,7 @@ TEST_MODULES = [
     "tests.core.test_prompts",
     "tests.core.test_webhooks",
     "tests.core.test_e2e_mock",
+    "tests.core.test_openai_realtime",
 ]
 
 

@@ -100,7 +100,7 @@ async def run_in_process(scenario: str, verbose: bool) -> int:
     return 0
 
 
-async def run_against_api(api_url: str, scenario: str) -> int:
+async def run_against_api(api_url: str, scenario: str, login: str, password: str) -> int:
     """Режим против запущенного стенда (требует httpx+websockets из requirements)."""
     try:
         import httpx
@@ -110,11 +110,15 @@ async def run_against_api(api_url: str, scenario: str) -> int:
         return 2
     script = SCENARIOS[scenario]() or []
     async with httpx.AsyncClient(base_url=api_url) as client:
-        resp = await client.post("/api/v1/calls", json=_payload())
+        auth_resp = await client.post("/api/v1/login", data={"login": login, "password": password})
+        auth_resp.raise_for_status()
+        token = auth_resp.json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        resp = await client.post("/api/v1/calls", json=_payload(), headers=headers)
         print(f"POST /api/v1/calls -> {resp.status_code} {resp.text}")
         resp.raise_for_status()
         call_request_id = resp.json()["call_request_id"]
-        ws_url = api_url.replace("http", "ws", 1) + f"/ws/mock-client/{call_request_id}"
+        ws_url = api_url.replace("http", "ws", 1) + f"/ws/mock-client/{call_request_id}?token={token}"
         async with websockets.connect(ws_url) as ws:
             steps = list(script)
             step = steps.pop(0) if steps else None
@@ -143,7 +147,7 @@ async def run_against_api(api_url: str, scenario: str) -> int:
                 elif etype in ("call_ended", "channel_closed"):
                     break
         for _ in range(30):
-            detail = await client.get(f"/api/v1/calls/by-request/{call_request_id}")
+            detail = await client.get(f"/api/v1/calls/by-request/{call_request_id}", headers=headers)
             if detail.status_code == 200 and detail.json().get("status") in (
                     "completed", "no_answer", "failed"):
                 print("\n=== РЕЗУЛЬТАТ ===")
@@ -155,14 +159,17 @@ async def run_against_api(api_url: str, scenario: str) -> int:
 
 
 def main() -> int:
+    import os
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", choices=sorted(SCENARIOS), default="happy")
     parser.add_argument("--api-url", default=None,
                         help="URL запущенного API; без него — in-process режим")
+    parser.add_argument("--login", default=os.getenv("ADMIN_LOGIN", "admin"))
+    parser.add_argument("--password", default=os.getenv("ADMIN_PASSWORD", "admin"))
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
     if args.api_url:
-        return asyncio.run(run_against_api(args.api_url.rstrip("/"), args.scenario))
+        return asyncio.run(run_against_api(args.api_url.rstrip("/"), args.scenario, args.login, args.password))
     return asyncio.run(run_in_process(args.scenario, args.verbose))
 
 

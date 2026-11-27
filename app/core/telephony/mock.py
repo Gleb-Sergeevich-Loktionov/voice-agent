@@ -81,11 +81,12 @@ class _Scenario:
 class MockTelephony(TelephonyAdapter):
     """Сценарии регистрируются по номеру телефона до звонка (тесты/CLI/WS)."""
 
-    def __init__(self) -> None:
+    def __init__(self, auto_register_default: bool = True) -> None:
         self._scenarios: dict[str, _Scenario] = {}
         self._channels: dict[str, MockChannel] = {}
         self._client_tasks: dict[str, asyncio.Task[None]] = {}
-        self.default_answered = True
+        self.auto_register_default = auto_register_default
+        self.default_answered = auto_register_default
 
     def register(self, phone: str, *, answered: bool = True, ring_delay_sec: float = 0.0,
                  client_factory: ClientFactory | None = None) -> None:
@@ -99,13 +100,15 @@ class MockTelephony(TelephonyAdapter):
         return self._channels.get(call_id)
 
     async def dial(self, call_id: str, phone: str, timeout_sec: float) -> DialOutcome:
+        if phone not in self._scenarios and not self.auto_register_default:
+            return DialOutcome(answered=False, error="unregistered_phone")
         scenario = self._scenarios.get(phone, _Scenario(answered=self.default_answered))
         delay = min(scenario.ring_delay_sec, timeout_sec)
         if delay:
             await asyncio.sleep(delay)
         if not scenario.answered or scenario.ring_delay_sec > timeout_sec:
             return DialOutcome(answered=False, error="no_answer")
-        channel = MockChannel()
+        channel = MockChannel(auto_register_default=self.auto_register_default)
         self._channels[call_id] = channel
         if scenario.client_factory is not None:
             client_side = MockChannelClientSide(channel)
