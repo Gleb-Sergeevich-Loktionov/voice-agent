@@ -1,12 +1,36 @@
-# Voice Agent MVP — исходящий голосовой агент квалификации лидов
+# voice-agent
 
-<p>
-  <a href="https://github.com/Gleb-Sergeevich-Loktionov/voice-agent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Gleb-Sergeevich-Loktionov/voice-agent/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Python" src="https://img.shields.io/badge/python-3.12-blue">
-  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white">
-  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white">
-  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green">
-</p>
+Qualify leads in outbound voice calls and deliver structured results over signed webhooks.
+
+[![CI](https://github.com/Gleb-Sergeevich-Loktionov/voice-agent/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Gleb-Sergeevich-Loktionov/voice-agent/actions/workflows/ci.yml) ![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square) ![License MIT](https://img.shields.io/badge/License-MIT-555555?style=flat-square) ![FastAPI async](https://img.shields.io/badge/FastAPI-async-009688?style=flat-square) ![OpenAI Realtime](https://img.shields.io/badge/OpenAI-Realtime-333333?style=flat-square) ![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square)
+
+## Key Engineering Highlights
+
+- FastAPI serves a Jinja2 operator UI and an authenticated call API. Sessions use JWTs via cookie or bearer token.
+- `CallOrchestrator` queues requests with `asyncio.Queue` and protects state transitions and result writes with per-call locks.
+- The service pairs OpenAI Realtime with SIP in real mode and uses mock telephony and a mock voice engine with a WebSocket client in mock mode.
+- The asyncpg repository enforces `UNIQUE(idempotency_key)` on call requests. The schema includes three application tables plus a migration ledger.
+- `call.completed` webhooks are signed with HMAC-SHA256 and retried twice by default. CI runs 46 pytest tests covering the mock call flow and API.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Jinja2 operator UI"] --> API["FastAPI / JWT session or bearer auth"]
+    API --> Submit["CallOrchestrator / submit request"]
+    Submit -->|deduplicate and persist| Repo["Repository / asyncpg or in-memory"]
+    Repo <--> DB["PostgreSQL / UNIQUE idempotency_key"]
+    Submit -->|new request only| Queue["asyncio.Queue"]
+    Queue --> Worker["CallOrchestrator worker / per-call lock and state machine"]
+    Worker <--> Voice["VoiceEngine / OpenAI Realtime or mock"]
+    Worker <--> Tel["Telephony adapter / SIP or mock"]
+    Tel <-->|mock mode| WS["Authenticated mock WebSocket"]
+    WS <--> UI
+    Worker -->|persist status and results| Repo
+    Worker -->|call.completed| Hook["Webhook sender / HMAC-SHA256 and retries"]
+```
+
+The core orchestration lives in `app/core`, the PostgreSQL adapter in `app/db`, and the API, UI, and mock WebSocket bridge in `app/api`. The voice engine and telephony adapters are separate interfaces.
 
 Система совершает исходящий звонок (по кнопке в кабинете или `POST /api/v1/calls`),
 ведёт русский голосовой диалог через OpenAI Realtime API (speech-to-speech, SIP),
@@ -149,28 +173,6 @@ python3 scripts/run_core_tests.py   # ядро без зависимостей �
 (приветствие < 1 с; ответ ≤ 1,2 с, допустимо 2 с; остановка при перебивании ≤ 500–700 мс).
 Метрики каждого звонка — в `logs/api.log` (`call_finished`, поля `t_greeting`, `t_response`, `t_barge_in`)
 и в карточке звонка.
-
-## Архитектура
-
-```
-POST /api/v1/calls ──► call_requests (PostgreSQL) ──► asyncio-worker
-                                                        │
-                          TelephonyAdapter (dial/hangup)│
-                          ├─ MockTelephony  ◄── WS-мост /ws/mock-client (кабинет, CLI)
-                          └─ SipTelephonyAdapter ── OpenAI SIP-коннектор ── SIP-транк
-                                                        │
-                          VoiceEngine (start_session/push_context/on_transcript/on_function_call/hangup)
-                          ├─ MockVoiceEngine (детерминированный, для QA)
-                          └─ OpenAIRealtimeEngine (server VAD, барж-ин, save_call_result)
-                                                        │
-                          результат → PostgreSQL → webhook (HMAC-SHA256, 2 ретрая) → кабинет
-```
-
-Замена голосового стека (Soniox STT → LLM → ElevenLabs TTS) = новая реализация
-`VoiceEngine`; оркестрация (`app/core/orchestrator.py`) не меняется.
-
-Структура: `app/core` — доменное ядро (без FastAPI/asyncpg, тестируется на чистом Python);
-`app/db` — PostgreSQL; `app/api` — FastAPI + Jinja-кабинет; `scripts` — QA-харнес.
 
 ## Версии v2 (out of scope)
 
